@@ -1,0 +1,157 @@
+services:
+  # ============ BDD ============
+
+  db-products:
+    image: postgres:14-alpine
+    container_name: db-products
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB_PRODUCTS}
+      POSTGRES_USER: ${POSTGRES_USER_PRODUCTS}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD_PRODUCTS}
+    ports:
+      - "5432:5432"
+    volumes:
+      - products-db-data:/var/lib/postgresql/data
+      - ./products-services/database.sql:/docker-entrypoint-initdb.d/init.sql
+    networks:
+      - ecommerce-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER_PRODUCTS}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  db-orders:
+    image: postgres:14-alpine
+    container_name: db-orders
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB_ORDERS}
+      POSTGRES_USER: ${POSTGRES_USER_ORDERS}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD_ORDERS}
+    ports:
+      - "5433:5432"
+    volumes:
+      - orders-db-data:/var/lib/postgresql/data
+      - ./orders-services/database.sql:/docker-entrypoint-initdb.d/init.sql
+    networks:
+      - ecommerce-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER_ORDERS}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  db-users:
+    image: postgres:15-alpine
+    container_name: db-users
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB_USERS}
+      POSTGRES_USER: ${POSTGRES_USER_USERS}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD_USERS}
+    ports:
+      - "5431:5432"
+    volumes:
+      - users-db-data:/var/lib/postgresql/data
+      - ./users-services/database.sql:/docker-entrypoint-initdb.d/init.sql
+    networks:
+      - ecommerce-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER_USERS}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ============ SERVICES ============
+
+  products-api:
+    build:
+      context: ./products-services
+      dockerfile: Dockerfile
+    container_name: products-api
+    ports:
+      - "5002:3000"
+    environment:
+      DATABASE_URL: postgresql://produser:prodpass123@db-products:5432/products_db
+      NODE_ENV: development
+      POSTGRES_DB: ${POSTGRES_DB_PRODUCTS}
+      POSTGRES_USER: ${POSTGRES_USER_PRODUCTS}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD_PRODUCTS}
+    depends_on:
+      db-products:
+        condition: service_healthy
+    networks:
+      - ecommerce-network
+    restart: unless-stopped
+
+  orders-api:
+    build:
+      context: ./orders-services
+      dockerfile: Dockerfile
+    container_name: orders-api
+    ports:
+      - "5003:3000"
+    environment:
+      DATABASE_URL: postgresql://orduser:ordpass123@db-orders:5432/orders_db
+      PRODUCTS_API_URL: http://products-api:3000
+      USERS_API_URL: http://users-api:5001
+      NODE_ENV: development
+      POSTGRES_DB: ${POSTGRES_DB_ORDERS}
+      POSTGRES_USER: ${POSTGRES_USER_ORDERS}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD_ORDERS}
+    depends_on:
+      db-orders:
+        condition: service_healthy
+      products-api:
+        condition: service_started
+    networks:
+      - ecommerce-network
+    restart: unless-stopped
+
+  users-api:
+    build:
+      context: ./users-services
+      dockerfile: Dockerfile
+    container_name: users-api
+    ports:
+      - "5001:5001"
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB_USERS}
+      POSTGRES_USER: ${POSTGRES_USER_USERS}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD_USERS}
+    depends_on:
+      db-users:
+        condition: service_healthy
+    networks:
+      - ecommerce-network
+    restart: unless-stopped
+
+  # ============ API GATEWAY ============
+
+  api-gateway:
+    build:
+      context: ./gateway
+      dockerfile: Dockerfile
+    container_name: api-gateway
+    ports:
+      - "8080:80"
+    depends_on:
+      - users-api
+      - products-api
+      - orders-api
+    networks:
+      - ecommerce-network
+    restart: unless-stopped
+
+volumes:
+  products-db-data:
+  orders-db-data:
+  users-db-data:
+
+networks:
+  ecommerce-network:
+    driver: bridge
+
+
